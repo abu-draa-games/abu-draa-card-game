@@ -19,8 +19,8 @@ const TYPES = {
   workshop:{name:"ورشه عم سعيد",atk:null,def:1000,kind:"boost"}
 };
 const CHARS = {
-  nagi:"محمد الناغى", kosh:"الكوش", mostafa:"مصطفى أبو كلبه",
-  tarek:"احمد طارق", haj:"الحاج أبو دراع", mayada:"أم ميادة"
+  nagi:"رمسيس الناغى", kosh:"تحتمس الكوش", mostafa:"خوفو مصطفى",
+  tarek:"أمنحتب طارق", hatshepsut:"حتشبسوت", cleopatra:"كليوباترا"
 };
 const MAIN = ["nagi","kosh","mostafa","tarek"];
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
@@ -113,7 +113,7 @@ function checkEnd(room){
   const alive=g.players.filter(p=>p.alive);
   if(alive.length<=1 && !g.gameOver){
     g.gameOver=true; g.winner=alive.length?alive[0].seat:null;
-    say(room, alive.length? alive[0].name+" كسب! آخر واحد واقف على التربيزة!" : "اللعبة خلصت تعادل!");
+    say(room, alive.length? alive[0].name+" كسب! آخر واحد واقف في المعبد!" : "اللعبة خلصت تعادل!");
   }
 }
 async function damage(room,p,amount){
@@ -174,7 +174,7 @@ async function triggerEffect(room,p,card){
       const v=await ask(room,p.seat,{kind:"player",title:"bm العزبة يمسح كروت مين؟",verb:"يدمر كل كروته وينقصه 1000",options:opps.map(o=>o.seat)});
       target=g.players[v]&&g.players[v].alive?g.players[v]:opps[0];
     } else target=opps.slice().sort((a,b)=>(fieldCards(b).length-fieldCards(a).length)||(a.lp-b.lp))[0];
-    say(room,"bm العزبة دخل التربيزة! رينو سانديرو ستيب واي 2013!");
+    say(room,"bm العزبة دخل الساحة! رينو سانديرو ستيب واي 2013!");
     await sleep(800);
     const slots=target.field.map((c,s)=>c?s:-1).filter(s=>s>=0);
     let entries=[];
@@ -185,8 +185,8 @@ async function triggerEffect(room,p,card){
   if(card.type==="cafe"){
     g.chain++;
     const tarek=g.players.find(q=>q.char==="tarek"&&q.alive);
-    if(tarek){ say(room,"كافيه بيلا فتح أبوابه… واحمد طارق شرب قهوته وخد 500 نقطة حياة!"); await sleep(500); await heal(room,tarek,500); }
-    else { say(room,"كافيه بيلا فتح، بس احمد طارق مش قاعد على التربيزة دي…"); await sleep(600); }
+    if(tarek){ say(room,"كافيه بيلا فتح أبوابه… وأمنحتب طارق شرب قهوته وخد 500 نقطة حياة!"); await sleep(500); await heal(room,tarek,500); }
+    else { say(room,"كافيه بيلا فتح، بس أمنحتب طارق مش قاعد في المعبد ده…"); await sleep(600); }
     await checkCafeCombo(room,p);
     return [];
   }
@@ -202,7 +202,7 @@ async function triggerEffect(room,p,card){
       if(p.char==="nagi"){
         const others=own.filter(c=>c.uid!==target.uid);
         if(others.length){
-          say(room,"القهوجى بص لمحمد الناغى وقال: لا أقدم لك ما تريد بل أقدم ما أريد! 😂");
+          say(room,"القهوجى بص لرمسيس الناغى وقال: لا أقدم لك ما تريد بل أقدم ما أريد! 😂");
           await sleep(800); target=rand(others);
         }
       }
@@ -214,7 +214,7 @@ async function triggerEffect(room,p,card){
     g.chain++;
     const targets=[];
     g.players.forEach(q=>{ if(q.alive) q.field.forEach(c=>{ if(c&&TYPES[c.type].atk!==null&&TYPES[c.type].atk!==Infinity) targets.push({owner:q,card:c}); }); });
-    if(!targets.length){ say(room,"ورشه عم سعيد فتحت، بس مفيش كارت على التربيزة يتصلّح دلوقتي…"); await sleep(600); return []; }
+    if(!targets.length){ say(room,"ورشه عم سعيد فتحت، بس مفيش كارت في الساحة يتصلّح دلوقتي…"); await sleep(600); return []; }
     let pick;
     if(human){
       const v=await ask(room,p.seat,{kind:"tableCard",title:"ورشه عم سعيد تدعم مين؟ (+500 قوة)",options:targets.map(t=>t.card.uid)});
@@ -263,7 +263,7 @@ async function summonToField(room,p,card){
   const slot=freeSlot(p);
   if(slot<0) return [];
   p.field[slot]=card; card.attacked=false;
-  say(room,p.name+" استدعى «"+TYPES[card.type].name+"» على التربيزة!");
+  say(room,p.name+" استدعى «"+TYPES[card.type].name+"» في الساحة!");
   await sleep(550);
   return await triggerEffect(room,p,card);
 }
@@ -430,16 +430,16 @@ function startMatch(room){
   const seats=room.seats.slice();
   /* كمّل الكراسي الفاضية بالكمبيوتر */
   const usedChars=new Set(seats.map(s=>s.char));
-  const fillPool=MAIN.concat(["haj","mayada"]).filter(c=>!usedChars.has(c));
+  const fillPool=MAIN.concat(["hatshepsut","cleopatra"]).filter(c=>!usedChars.has(c));
   while(seats.length<room.count){
-    const ch=fillPool.shift()||"haj";
+    const ch=fillPool.shift()||"hatshepsut";
     seats.push({name:CHARS[ch],char:ch,ai:true,connected:true,ws:null});
   }
   room.seats=seats;
   room.started=true;
   room.game={
     turn:0, round:1, summoned:false, busy:true, chain:0,
-    gameOver:false, winner:null, prison:[], msg:"الورق بيتوزع على التربيزة…",
+    gameOver:false, winner:null, prison:[], msg:"الورق بيتوزع في الساحة…",
     players:seats.map((s,i)=>{
       const deck=buildDeck(), hand=[];
       ["kofta","kofta","kofta","qahwaji"].forEach(t=>{
@@ -556,7 +556,7 @@ async function handle(ws,m){
     const idx=m.idx;
     if(idx<0||idx>=p.hand.length) return;
     const card=p.hand[idx];
-    if(card.type!=="prison3"&&freeSlot(p)<0){ send(ws,{type:"error",msg:"التربيزة مليانة قدامك (3 كروت)"}); return; }
+    if(card.type!=="prison3"&&freeSlot(p)<0){ send(ws,{type:"error",msg:"الساحة مليانة قدامك (3 كروت)"}); return; }
     p.hand.splice(idx,1);
     g.summoned=true; g.busy=true; broadcast(room);
     const entries=await summonToField(room,p,card);
@@ -571,7 +571,7 @@ async function handle(ws,m){
     if(!card||card.attacked||TYPES[card.type].atk===null) return;
     if(!target||!target.alive||target.seat===seat) return;
     const tSlot=(m.targetSlot===null||m.targetSlot===undefined)?null:m.targetSlot;
-    if(tSlot===null&&fieldCards(target).length>0){ send(ws,{type:"error",msg:"لازم تخلص على كروته اللي على التربيزة الأول"}); return; }
+    if(tSlot===null&&fieldCards(target).length>0){ send(ws,{type:"error",msg:"لازم تخلص على كروته اللي في الساحة الأول"}); return; }
     if(tSlot!==null&&!target.field[tSlot]) return;
     g.busy=true; broadcast(room);
     await doAttack(room,p,m.slot,target,tSlot);
