@@ -1,120 +1,142 @@
 "use strict";
-/* اختبار: لاعبين حقيقيين في غرفة واحدة + رفض التكرار + استدعاء وتأثير + إنهاء دور */
+/* اختبار لاعبين حقيقيين على WebSocket + لعب تلقائي عدة أدوار */
 const { spawn } = require("child_process");
+const http = require("http");
 const WebSocket = require("ws");
-const PORT = 3217;
+const PORT = 3457;
+let pass = 0, fail = 0;
+function ok(cond, label){ if(cond){ pass++; console.log("✓", label); } else { fail++; console.log("✗", label); } }
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
-let failures = 0;
-function check(name, cond){ console.log((cond?"✓ ":"✗ ")+name); if(!cond) failures++; }
 
 function client(){
   const ws = new WebSocket("ws://127.0.0.1:"+PORT);
-  const c = { ws, msgs:[], waiters:[],
-    send:o=>ws.send(JSON.stringify(o)),
-    waitFor:(pred,timeout=15000)=>new Promise((res,rej)=>{
-      const found=c.msgs.find(pred); if(found) return res(found);
-      const w={pred,res}; c.waiters.push(w);
-      setTimeout(()=>rej(new Error("timeout waiting")),timeout);
-    }) };
-  ws.on("message",raw=>{
-    const m=JSON.parse(raw); c.msgs.push(m);
-    c.waiters=c.waiters.filter(w=>{ if(w.pred(m)){ w.res(m); return false; } return true; });
-    if(m.type==="prompt"){
-      const p=m.prompt;
-      let value=null;
-      if(p.kind==="player") value=p.options[0];
-      else if(p.kind==="handCard") value=p.options[0].uid;
-      else if(p.options&&p.options.length) value=p.options[0];
-      c.send({type:"promptAnswer",id:m.id,value});
+  const c = { ws, state:null, errors:[], joined:null,
+    send(o){ ws.send(JSON.stringify(o)); } };
+  ws.on("message", raw=>{
+    const m = JSON.parse(raw);
+    if(m.type==="state") c.state = m;
+    else if(m.type==="joined") c.joined = m;
+    else if(m.type==="error") c.errors.push(m.msg);
+    else if(m.type==="prompt"){
+      const p = m.prompt;
+      let value = null;
+      if(p.kind==="player") value = p.options[0];
+      else if(p.kind==="prison") value = p.options[0];
+      else if(p.kind==="handPick") value = p.options[0].uid;
+      else value = p.options[0];
+      c.send({type:"promptAnswer", id:m.id, value});
     }
   });
-  return new Promise(res=>ws.on("open",()=>res(c)));
+  return new Promise(res=>ws.on("open", ()=>res(c)));
+}
+async function waitFor(fn, label, timeout=20000){
+  const t0 = Date.now();
+  while(Date.now()-t0 < timeout){ if(fn()) return true; await sleep(120); }
+  console.log("timeout:", label); return false;
+}
+function get(path){
+  return new Promise((res,rej)=>{
+    http.get("http://127.0.0.1:"+PORT+path, r=>{
+      let d=""; r.on("data",c=>d+=c); r.on("end",()=>res({status:r.statusCode, body:d}));
+    }).on("error", rej);
+  });
 }
 
 (async()=>{
-  const srv = spawn("node",["server.js"],{cwd:__dirname,env:{...process.env,PORT:String(PORT)}});
-  srv.stdout.on("data",d=>process.stdout.write("[server] "+d));
-  srv.stderr.on("data",d=>process.stderr.write("[server-err] "+d));
+  const srv = spawn("node", ["server.js"], {cwd:__dirname, env:{...process.env, PORT:String(PORT)}});
+  srv.stderr.on("data", d=>process.stderr.write("[server] "+d));
   try{
-    await sleep(900);
-    const health = await (await fetch("http://127.0.0.1:"+PORT+"/healthz")).text();
-    check("healthz ok", health==="ok");
-    const page = await (await fetch("http://127.0.0.1:"+PORT+"/")).text();
-    check("الصفحة فيها اللعبة", page.includes("لعبة ورق عزبة أبو دراع")&&page.includes("كافيه بيلا"));
+    await sleep(700);
+    const hz = await get("/healthz");
+    ok(hz.status===200 && hz.body==="ok", "healthz");
+    const page = await get("/");
+    ok(page.status===200 && page.body.includes("لعبة ورق عزبة أبو دراع الفرعونية"), "الصفحة الفرعونية بتتقدم");
+    ok(page.body.includes("رعزار") && page.body.includes("إنشاء غرفة"), "الكروت الجديدة واللوبي في الصفحة");
+    ok(!page.body.includes("الناغى") && !page.body.includes("كفته") && !page.body.includes("bm العزبه"), "الأسماء والورق القديم اتشالوا");
 
-    const a = await client();
-    a.send({type:"create",name:"محمد",char:"nagi",count:2});
-    const joined = await a.waitFor(m=>m.type==="joined");
-    check("إنشاء غرفة بكود", !!joined.code && joined.host===true);
-    const code = joined.code;
+    const a = await client(), b = await client(), c = await client();
+    a.send({type:"create", name:"أحمد", char:"ramses", deck:"sun", count:2});
+    await waitFor(()=>a.joined, "create");
+    ok(!!a.joined && a.joined.code.length===4, "إنشاء غرفة بكود");
+    const code = a.joined.code;
 
-    const dup = await client();
-    dup.send({type:"join",name:"محمد",char:"kosh",code});
-    const dupErr = await dup.waitFor(m=>m.type==="error");
-    check("رفض الاسم المكرر", /مستخدم/.test(dupErr.msg));
-    const dupChar = await client();
-    dupChar.send({type:"join",name:"واحد تاني",char:"nagi",code});
-    const dupCharErr = await dupChar.waitFor(m=>m.type==="error");
-    check("رفض الشخصية المكررة", /متاخدة/.test(dupCharErr.msg));
+    b.send({type:"join", name:"أحمد", char:"thutmose", deck:"tomb", code});
+    await waitFor(()=>b.errors.length>0, "dup name");
+    ok(b.errors.some(e=>e.includes("مستخدم")), "رفض الاسم المكرر");
+    b.send({type:"join", name:"سارة", char:"ramses", deck:"tomb", code});
+    await waitFor(()=>b.errors.length>1, "dup char");
+    ok(b.errors.some(e=>e.includes("متاخدة")), "رفض الشخصية المكررة");
+    b.send({type:"join", name:"سارة", char:"thutmose", deck:"tomb", code});
+    await waitFor(()=>b.joined, "join");
+    ok(!!b.joined && b.joined.seat===1, "دخول بالكود");
+    c.send({type:"join", name:"عمر", char:"khufu", deck:"war", code});
+    await waitFor(()=>c.errors.length>0, "full");
+    ok(c.errors.some(e=>e.includes("مليانة")), "رفض دخول غرفة مليانة (2)");
 
-    const b = await client();
-    b.send({type:"join",name:"أحمد",char:"tarek",code});
-    const joinedB = await b.waitFor(m=>m.type==="joined");
-    check("لاعب تاني دخل بالكود", joinedB.seat===1);
-    const lobby = await a.waitFor(m=>m.type==="state"&&m.lobby.length===2);
-    check("اللوبي شايف اللاعبين", lobby.lobby[0].name==="محمد"&&lobby.lobby[1].name==="أحمد");
-
+    b.send({type:"start"});
+    await sleep(400);
+    ok(!a.state.started, "غير صاحب الغرفة ما يقدرش يبدأ");
     a.send({type:"start"});
-    const st = await a.waitFor(m=>m.type==="state"&&m.started&&m.game&&m.game.players[0].hand&&!m.game.busy);
-    check("اللعبة بدأت وكل واحد 4000", st.game.players.every(p=>p.lp===4000));
-    check("إيدي 4 ورقات", st.game.players[0].hand.length===4);
-    const stB = await b.waitFor(m=>m.type==="state"&&m.started&&m.game&&m.game.players[1].hand);
-    check("إيد الخصم مخفية عني", st.game.players[1].hand===null && st.game.players[1].handCount===4);
-    check("الدور على صاحب الغرفة", st.game.turn===0);
+    await waitFor(()=>a.state && a.state.started && a.state.game, "start");
+    await waitFor(()=>b.state && b.state.game, "start b");
+    const g = a.state.game;
+    ok(g.players.length===2, "لاعبان في المبارزة");
+    ok(g.players.every(p=>p.lp===8000), "8000 نقطة حياة");
+    ok(g.players[0].hand.length===4 && g.players[1].hand===null && g.players[1].handCount===4, "إيد الخصم مخفية");
+    ok(b.state.game.players[0].hand===null && b.state.game.players[1].hand.length===4, "إخفاء متبادل للإيد");
+    await waitFor(()=>!a.state.game.busy && a.state.game.turn===0, "turn0");
 
-    /* استدعي القهوجى: تأثيره بيطلب اختيار دعم (+200) */
-    const qIdx = st.game.players[0].hand.findIndex(c=>c.type==="qahwaji");
-    check("القهوجى في الإيد الابتدائية", qIdx>=0);
-    a.send({type:"summon",idx:qIdx});
-    const afterSummon = await a.waitFor(m=>m.type==="state"&&m.game&&m.game.players[0].field.some(c=>c&&c.type==="qahwaji"&&(c.boost||0)>=200));
-    check("القهوجى اتستدعى ودعم بـ200", !!afterSummon);
-    const seenByB = await b.waitFor(m=>m.type==="state"&&m.game&&m.game.players[0].field.some(c=>c&&c.type==="qahwaji"));
-    check("الخصم شايف الاستدعاء", !!seenByB);
-
-    /* استدعاء تاني في نفس الدور ممنوع */
-    const before = a.msgs.filter(m=>m.type==="state").length;
-    a.send({type:"summon",idx:0});
-    await sleep(600);
-    const lastState = a.msgs.filter(m=>m.type==="state").pop();
-    check("كارت واحد بس في الدور", lastState.game.players[0].field.filter(Boolean).length===1);
-
-    a.send({type:"endTurn"});
-    const bTurn = await b.waitFor(m=>m.type==="state"&&m.game&&m.game.turn===1&&!m.game.busy&&m.game.players[1].hand);
-    check("الدور راح للاعب التاني", !!bTurn);
-
-    /* اللاعب التاني يستدعي كفتة وينهي، وبعدين محمد يهاجم في دوره التاني */
-    const kIdx = bTurn.game.players[1].hand.findIndex(c=>c.type==="kofta");
-    b.send({type:"summon",idx:kIdx});
-    await b.waitFor(m=>m.type==="state"&&m.game&&!m.game.busy&&m.game.players[1].field.some(c=>c&&c.type==="kofta"));
-    check("أحمد استدعى كفتة", true);
-    b.send({type:"endTurn"});
-    const aTurn2 = await a.waitFor(m=>m.type==="state"&&m.game&&m.game.turn===0&&!m.game.busy&&m.game.round>=2&&m.game.players[0].hand.length>=4);
-    check("دور محمد التاني وسحب ورقة", !!aTurn2);
-
-    /* القهوجى (800+200=1000) يهاجم الكفتة (1500): يخسر ويروح السجن ومحمد ينقص 500 */
-    const qSlot = aTurn2.game.players[0].field.findIndex(c=>c&&c.type==="qahwaji");
-    const kSlot = aTurn2.game.players[1].field.findIndex(c=>c&&c.type==="kofta");
-    a.send({type:"attack",slot:qSlot,targetSeat:1,targetSlot:kSlot});
-    const afterAtk = await a.waitFor(m=>m.type==="state"&&m.game&&m.game.prison.length>=1&&m.game.players[0].lp===3500);
-    check("الهجوم اتحسب والخسران راح السجن وLP نقص", !!afterAtk);
-    const seenAtkB = await b.waitFor(m=>m.type==="state"&&m.game&&m.game.players[0].lp===3500);
-    check("نتيجة الهجوم وصلت للخصم", !!seenAtkB);
-
-    console.log(failures?("\n"+failures+" اختبار فشل"):"\nكل الاختبارات نجحت ✓");
-    process.exitCode = failures?1:0;
-  }catch(e){
-    console.error("فشل الاختبار:",e.message); process.exitCode=1;
-  }finally{
+    /* لعب تلقائي: كل لاعب يستدعي اللي يقدر ويهاجم وينهي دوره */
+    const clients=[a,b];
+    let summons=0, attacks=0, sawPrison=false, sawDamage=false;
+    for(let step=0; step<60; step++){
+      const st = a.state.game;
+      if(st.gameOver) break;
+      if(st.prison.length) sawPrison = true;
+      if(st.players.some(p=>p.lp!==8000)) sawDamage = true;
+      if(st.busy){ await sleep(250); continue; }
+      const turn = st.turn, me = clients[turn], my = me.state.game.players[turn];
+      if(!my.hand){ await sleep(200); continue; }
+      if(!st.summoned){
+        let done=false;
+        for(let idx=0; idx<my.hand.length && !done; idx++){
+          const before = me.state.game.summoned;
+          me.send({type:"summon", idx});
+          await sleep(900);
+          if(me.state.game.summoned && !before){ done=true; summons++; }
+          if(me.state.game.gameOver) break;
+        }
+      }
+      const st2 = me.state.game;
+      if(st2.gameOver) break;
+      if(st2.turn===turn && !st2.busy){
+        const mine = st2.players[turn], oppSeat = 1-turn, opp = st2.players[oppSeat];
+        for(let slot=0; slot<3; slot++){
+          const card = mine.field[slot];
+          if(!card || card.attacked) continue;
+          const tSlot = opp.field.findIndex(x=>x);
+          me.send({type:"attack", slot, targetSeat:oppSeat, targetSlot:tSlot>=0?tSlot:null});
+          attacks++;
+          await sleep(1100);
+          if(me.state.game.gameOver) break;
+        }
+      }
+      if(me.state.game.turn===turn && !me.state.game.busy && !me.state.game.gameOver){
+        me.send({type:"endTurn"});
+        await sleep(700);
+      }
+    }
+    const end = a.state.game;
+    ok(summons>=2, "استدعاءات نجحت ("+summons+")");
+    ok(end.round>=3, "الأدوار اتقدمت (جولة "+end.round+")");
+    ok(sawPrison || end.prison.length>0, "كروت راحت مقبرة الفراعنة");
+    ok(sawDamage || end.players.some(p=>p.lp!==8000), "نقاط حياة اتغيرت بالهجوم/التأثيرات");
+    console.log("final:", JSON.stringify({round:end.round, lp:end.players.map(p=>p.lp),
+      prison:end.prison.length, gameOver:end.gameOver, summons, attacks}));
+    a.ws.close(); b.ws.close(); c.ws.close();
+  } finally {
     srv.kill();
   }
-})();
+  console.log("\n"+pass+" passed, "+fail+" failed");
+  process.exit(fail?1:0);
+})().catch(e=>{ console.error(e); process.exit(1); });
